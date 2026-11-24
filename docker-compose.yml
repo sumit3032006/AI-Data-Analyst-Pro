@@ -1,0 +1,31 @@
+services:
+  app:
+    build: .
+    image: ai-data-analyst-pro:1.1.0
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${ADAP_PORT:-8501}:8501"
+    environment:
+      AI_API_KEY: ${AI_API_KEY:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      ADAP_APP_PASSWORD: ${ADAP_APP_PASSWORD:-}
+    volumes:
+      - adap_data:/app/data
+      - adap_config:/app/config
+      - adap_storage:/app/storage
+      - adap_exports:/app/exports
+      - adap_reports:/app/reports
+      - adap_logs:/app/logs
+      - adap_temp:/app/temp
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  adap_data:
+  adap_config:
+  adap_storage:
+  adap_exports:
+  adap_reports:
+  adap_logs:
+  adap_temp:

@@ -1,0 +1,95 @@
+# ---------------------------------------------------------------------------
+# Secrets and local credentials
+# ---------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+storage/credentials.enc
+storage/
+*.pem
+*.key
+*.p12
+*.pfx
+*client_secret*.json
+*credentials*.json
+*oauth*.json
+
+# ---------------------------------------------------------------------------
+# Databases and local AI usage data
+# ---------------------------------------------------------------------------
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+ai_usage.db
+
+# ---------------------------------------------------------------------------
+# Local/user data, private uploads and generated outputs
+# ---------------------------------------------------------------------------
+config/app_config.json
+config/*.local.json
+data/uploads/
+data/processed/
+data/workspace/
+data/sample_data/
+exports/
+reports/history/
+logs/
+temp/
+tmp/
+.cache/
+token_cache/
+tokens/
+usage_cache/
+
+# ---------------------------------------------------------------------------
+# Python / tooling caches
+# ---------------------------------------------------------------------------
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.so
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# ---------------------------------------------------------------------------
+# Backups, temporary files and local test artifacts
+# ---------------------------------------------------------------------------
+*.bak
+*.backup
+*.orig
+*.tmp
+*~
+backups/
+backup/
+opencode_backups/
+test_results*.txt
+test_*.txt
+/test_attachment.py
+/test_gmail_attach.py
+/test_gmail_attach_fixed.py
+
+# Reports containing local personal identifiers (email/username paths)
+CLEANUP_REPORT.md
+EMAIL_UI_IMPROVEMENTS_REPORT.md
+STEP9A1_CACHE_DB_FIX_REPORT.md
+
+# ---------------------------------------------------------------------------
+# OS / editor files
+# ---------------------------------------------------------------------------
+Thumbs.db
+.DS_Store
+.idea/
+.vscode/
+*.swp

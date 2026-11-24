@@ -1,0 +1,25 @@
+# Production defaults for AI Data Analyst Pro.
+# Local runs via run.bat override headless with --server.headless false.
+[server]
+headless = true
+port = 8501
+maxUploadSize = 1024
+enableCORS = true
+enableXsrfProtection = true
+fileWatcherType = "auto"
+runOnSave = false
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
+showErrorDetails = "none"
+
+[theme]
+base = "light"
+primaryColor = "#4F6BED"
+backgroundColor = "#F7F8FB"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#111827"
+font = "sans serif"

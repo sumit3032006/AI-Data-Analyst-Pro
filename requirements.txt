@@ -1,0 +1,23 @@
+# AI Data Analyst Pro: pinned and verified on Python 3.11.9 (Windows). Supports Python 3.11-3.13.
+streamlit==1.67.0
+pandas==3.0.6
+numpy==2.4.6
+duckdb==2.0.1
+plotly==7.1.0
+pyarrow==26.0.1
+openpyxl==3.1.5
+XlsxWriter==3.2.9
+pdfplumber==0.11.10
+python-docx==1.2.0
+Pillow==13.0.0
+pydantic==2.14.4
+httpx==0.28.1
+reportlab==5.0.1
+cryptography==50.0.2
+lxml==6.1.3
+matplotlib==3.11.2
+# Optional (the app degrades gracefully without them):
+xlrd==2.0.2            # reading legacy .xls files
+beautifulsoup4==4.15.0 # extra HTML table support
+pytesseract==0.3.13    # OCR for png/jpg: ALSO needs the Tesseract program installed (see README)
+# kaleido               # optional: Plotly PNGs (needs Chrome on Windows); matplotlib is used otherwise

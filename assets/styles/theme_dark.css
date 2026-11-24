@@ -1,0 +1,12 @@
+/* adap-css v3 */:root{--bg:#0B0E14;--surface:#11151C;--surface-2:#171C25;--card:#12161E;--text:#E7EAF0;--text-2:#B7C0CD;--muted:#8C96A7;
+--border:#232936;--border-strong:#354052;--accent:#8B9DFF;--accent-strong:#A5B4FF;--accent-soft:#1B2340;--accent-border:#2F3D6B;--accent-ink:#0B1020;
+--hover:#1A2029;--ok:#34D399;--ok-soft:#0D2A22;--ok-border:#14532D;--ok-ink:#6EE7B7;--warn:#FBBF24;--warn-soft:#2A2210;--warn-border:#78350F;--warn-ink:#FCD34D;
+--bad:#F87171;--bad-soft:#2A1416;--bad-border:#7F1D1D;--bad-ink:#FCA5A5}
+.stApp,[data-testid='stHeader']{background:var(--bg)!important;color:var(--text)}
+p,span,label,li,div{color:inherit}
+[data-testid="stSidebar"],[data-testid="stVerticalBlockBorderWrapper"],[data-testid="stExpander"] details{background:var(--surface)}
+.kpi,.metric,.side-card{background:var(--card)}
+[data-testid="stFileUploaderDropzone"]{background:var(--surface-2)}
+div[data-baseweb="select"]>div,.stTextInput input,.stTextArea textarea,.stNumberInput input,.stDateInput input{background:var(--surface)!important;color:var(--text)!important}
+[data-testid="stDataFrame"]{background:var(--card)}
+[data-testid="stChatMessage"]{background:var(--surface)}
