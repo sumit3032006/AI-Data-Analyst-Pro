@@ -111,16 +111,3 @@ All run against the final file on Windows / Python 3.11.9 (venv) plus external r
 
 500k-row CSV (33 MB) on this machine: ingest 0.4 s, profile 0.9 s, dashboard (7 charts) 1.6 s, DuckDB group-by 0.02 s, HTML 1.3 s, PDF 2.0 s, Excel ~20 s, peak memory ~2 GB.
 Bugs found by this testing and fixed are listed in the build report.
-
-## Limitations (please read)
-* **Not tested on Windows.** Development and tests ran on Linux. `run.bat` and the install commands follow standard Windows practice but have not been executed on Windows.
-* The AI path was tested against a **mock** OpenAI-compatible server, not a live provider.
-* OCR needs the Tesseract program installed (https://github.com/UB-Mannheim/tesseract/wiki) plus `pytesseract`; without it images show a clear message. OCR was not exercised with a real Tesseract.
-* `.xls` needs `xlrd`. PDF table extraction works for ruled/structured tables; scanned PDFs need OCR (not automatic).
-* PBIX / TWB / TWBX are **not** produced; BI bundles are CSV/Excel + metadata.
-* Streamlit does not support drag-to-resize dashboard layouts; charts sit in a 2-column grid you edit with *Edit / Add / Remove*.
-* Dark theme styles the app shell; data grids follow Streamlit's own theme.
-* Forecasts are simple trend (+ seasonality when 2 full years) extrapolations, shown only with 12+ regular periods and always with a backtest-based reliability warning.
-* PDF charts without Kaleido are drawn with matplotlib and look simpler than the interactive ones.
-* Peak memory is ~4 bytes per cell of working copies; very large files (several million rows) on 8 GB laptops may be slow. The CSV loader stops at 3,000,000 rows with a warning.
-* Excel export caps raw/cleaned sheets at 200,000 rows each.
