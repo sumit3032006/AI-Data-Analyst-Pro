@@ -80,10 +80,18 @@ test_*.txt
 /test_gmail_attach.py
 /test_gmail_attach_fixed.py
 
+# Test files in subdirectory
+tests/test_attachment.py
+tests/test_gmail_attach.py
+tests/test_gmail_attach_fixed.py
+
 # Reports containing local personal identifiers (email/username paths)
 CLEANUP_REPORT.md
 EMAIL_UI_IMPROVEMENTS_REPORT.md
 STEP9A1_CACHE_DB_FIX_REPORT.md
+
+# OpenCode and MCP configuration (contains authorization tokens)
+opencode.json
 
 # ---------------------------------------------------------------------------
 # OS / editor files

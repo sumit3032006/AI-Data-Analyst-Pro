@@ -128,6 +128,20 @@ OPTIONAL_FEATURES: dict[str, bool] = {
     "kaleido (plotly images)": kaleido is not None,
 }
 
+# Gmail MCP was documented by an earlier experiment, but this checkout contains
+# neither an OAuth client nor Gmail API tool implementations.  Keep the
+# capability decision in one place so a stale UI reference cannot turn a
+# missing optional integration into a page-render failure.  SMTP remains the
+# supported email transport until a complete, configured backend is added.
+GMAIL_MCP_AVAILABLE = False
+GMAIL_MCP_UNAVAILABLE_REASON = "Gmail MCP is not implemented or configured in this installation. Use SMTP instead."
+OPTIONAL_FEATURES["Gmail MCP"] = GMAIL_MCP_AVAILABLE
+
+
+def email_provider_options() -> list[str]:
+    """Return only transports that have an executable, configured backend."""
+    return ["SMTP"] + (["Gmail MCP"] if GMAIL_MCP_AVAILABLE else [])
+
 # ============================================================================
 # 2. CONSTANTS AND PATHS
 # ============================================================================
@@ -4382,6 +4396,79 @@ class SMTPSettings:
     timeout: float = 30.0
 
 
+def validate_smtp_settings(settings: SMTPSettings, *, require_credentials: bool = False) -> list[str]:
+    """Validate configuration without opening a network connection."""
+    problems: list[str] = []
+    host = settings.host.strip()
+    security = settings.security.upper().strip()
+    if not host:
+        problems.append("SMTP host is required.")
+    if not isinstance(settings.port, int) or not 1 <= settings.port <= 65535:
+        problems.append("SMTP port must be between 1 and 65535.")
+    if security not in {"STARTTLS", "SSL", "NONE"}:
+        problems.append("SMTP security must be STARTTLS, SSL, or NONE.")
+    if security == "NONE" and host.lower() not in {"localhost", "127.0.0.1", "::1"}:
+        problems.append("Unencrypted SMTP is allowed only for a localhost test server.")
+    if settings.username and not valid_email(settings.username):
+        problems.append("SMTP username must be a valid email address when provided.")
+    from_address = settings.from_address or settings.username
+    if from_address and not valid_email(from_address):
+        problems.append("From address must be a valid email address.")
+    if require_credentials:
+        if not settings.username.strip():
+            problems.append("SMTP username is required to send email.")
+        if not settings.password.strip():
+            problems.append("SMTP password or app password is required to send email.")
+        if not from_address:
+            problems.append("From address is required to send email.")
+    return problems
+
+
+def test_smtp_connection(settings: SMTPSettings) -> dict[str, Any]:
+    """Verify connect/TLS/login only.  This deliberately never sends a message."""
+    problems = validate_smtp_settings(settings)
+    if problems:
+        return {"ok": False, "error": " ".join(problems)}
+    security = settings.security.upper()
+    server: Optional[smtplib.SMTP] = None
+    stage = "connect"
+    try:
+        if security == "SSL":
+            server = smtplib.SMTP_SSL(settings.host, settings.port, timeout=settings.timeout,
+                                      context=ssl.create_default_context())
+        else:
+            server = smtplib.SMTP(settings.host, settings.port, timeout=settings.timeout)
+        stage = "EHLO"
+        server.ehlo()
+        if security == "STARTTLS":
+            stage = "STARTTLS"
+            server.starttls(context=ssl.create_default_context())
+            server.ehlo()
+        if settings.username.strip() or settings.password.strip():
+            if not (settings.username.strip() and settings.password.strip()):
+                return {"ok": False, "error": "Both SMTP username and password are required to test authentication."}
+            stage = "authentication"
+            server.login(settings.username, settings.password)
+        return {"ok": True, "error": ""}
+    except smtplib.SMTPAuthenticationError:
+        return {"ok": False, "error": "Login was rejected by the mail server. For Gmail, use an App Password rather than your normal password."}
+    except ssl.SSLError:
+        return {"ok": False, "error": f"TLS/SSL negotiation failed during {stage}. Check the port and security mode."}
+    except (smtplib.SMTPConnectError, smtplib.SMTPServerDisconnected, ConnectionRefusedError, TimeoutError, OSError):
+        return {"ok": False, "error": f"Could not connect during {stage}. Check the host, port, security mode, and network."}
+    except smtplib.SMTPException:
+        return {"ok": False, "error": f"SMTP failed during {stage}. Check the server settings and try again."}
+    finally:
+        if server is not None:
+            try:
+                server.quit()
+            except Exception:  # noqa: BLE001
+                try:
+                    server.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+
 @dataclass
 class EmailSpec:
     to: list[str]
@@ -4586,8 +4673,11 @@ def send_email(settings: SMTPSettings, spec: EmailSpec, confirmed: bool, summary
     problems = validate_email_spec(spec)
     if problems:
         raise EmailError(" ".join(problems))
-    if not settings.host:
-        raise EmailError("SMTP host is not configured.")
+    smtp_problems = validate_smtp_settings(settings)
+    if smtp_problems:
+        raise EmailError(" ".join(smtp_problems))
+    if bool(settings.username.strip()) != bool(settings.password.strip()):
+        raise EmailError("SMTP username and password must both be present before sending.")
     from_addr = settings.from_address or settings.username
     if not valid_email(from_addr):
         raise EmailError("A valid 'From' address is required.")
@@ -5167,7 +5257,7 @@ def init_state() -> None:
     defaults: dict[str, Any] = {
         "page": "Overview", "datasets": {}, "active": None, "rels": [], "specs": {}, "filters": {}, "chat": [], "pending": {}, "seen_uploads": set(),
         "vault": CredentialVault(), "ai_consent": False, "theme": CFG.get("theme", default="light"), "cache": {}, "engine": None, "engine_sig": None,
-        "last_exports": {}, "settings_section": "Profile", "workspace_tab": "Upload", "email_stage": "edit", "session_id": None, "source": None,
+        "last_exports": {}, "settings_section": "Profile", "workspace_tab": "Upload", "email_stage": "edit", "email_sending": False, "session_id": None, "source": None,
         "toast": None, "uploader_nonce": 0, "ai_diag": None, "joined_cache": None, "flash": [],
         "authenticated": not auth_required(), "auth_attempts": 0, "auth_lock_until": 0,
     }
@@ -5387,6 +5477,22 @@ def smtp_settings() -> SMTPSettings:
     pw = (vault.get("smtp_password") if vault.unlocked else None) or os.environ.get("SMTP_PASSWORD", "")
     return SMTPSettings(s.get("host", ""), int(s.get("port", 587)), s.get("security", "STARTTLS"), s.get("username", ""), pw,
                         s.get("from_address", "") or s.get("username", ""), float(s.get("timeout", 30)))
+
+
+def empty_profile() -> dict[str, str]:
+    """Return the only allowed defaults for a new personal profile."""
+    return {"name": "", "email": "", "organization": "", "role": ""}
+
+
+def profile_values(value: Any) -> dict[str, str]:
+    """Load profile data only from its explicit persistence section, never SMTP/env."""
+    saved = value if isinstance(value, dict) else {}
+    return {key: str(saved.get(key) or "") for key in empty_profile()}
+
+
+def clear_saved_profile(config: ConfigManager = CFG) -> None:
+    """Clear only personal-profile fields; SMTP and every other setting remain intact."""
+    config.update_section("profile", empty_profile())
 
 
 # ---- components -------------------------------------------------------------
@@ -6680,6 +6786,18 @@ def build_email_attachments(ctx: ReportContext, choices: list[str], existing: li
     return atts, temps
 
 
+def email_summary_rows(ctx: Optional[ReportContext]) -> list[tuple[str, str]]:
+    """Small, safe summary included in the HTML email preview and final message."""
+    if ctx is None:
+        return []
+    return [
+        ("Dataset", str(ctx.name)),
+        ("Rows", f"{int(ctx.profile.get('rows', 0)):,}"),
+        ("Filters", str(ctx.filters_desc or "None")),
+        ("Insights", str(len(ctx.insights))),
+    ]
+
+
 def render_email() -> None:
     ss = st.session_state
     page_title("Email Center", "Compose, preview and send reports. Nothing is sent until you explicitly confirm.")
@@ -6688,27 +6806,15 @@ def render_email() -> None:
     # --- Provider selection ---
     c1, c2 = st.columns(2)
     with c1:
-        provider_preset = st.selectbox("Provider preset", ["SMTP", "Gmail MCP"], 
-                                       index=0 if not HAS_GMAIL_MCP else 1, 
-                                       key="em_preset",
-                                       help="SMTP uses app passwords; Gmail MCP uses OAuth 2.0")
+        provider_preset = st.selectbox("Email provider", email_provider_options(), key="em_preset",
+                                       help="SMTP sends through the server configured in Profile & Settings.")
     with c2:
-        # Show connection status
-        if provider_preset == "Gmail MCP":
-            gmtp_connected = HAS_GMAIL_MCP and bool(ss.get("gmail_user_email", ""))
-            st.caption(f"Gmail MCP: {'Connected' if gmtp_connected else 'Disconnected'}")
-        else:
-            st.caption("SMTP selected")
-    
-    # Update SMTP settings based on provider
-    if provider_preset == "SMTP":
-        smtp = smtp_settings()
-        ready = bool(smtp.host and smtp.username and smtp.password)
-    else:
-        # Gmail MCP - check connection
-        gmtp_connected = HAS_GMAIL_MCP and bool(ss.get("gmail_user_email", ""))
-        smtp = smtp_settings()  # Still get SMTP defaults
-        ready = gmtp_connected  # Only "ready" if Gmail connected
+        st.caption("SMTP selected" if provider_preset == "SMTP" else "Gmail MCP selected")
+    if not GMAIL_MCP_AVAILABLE:
+        st.info(GMAIL_MCP_UNAVAILABLE_REASON)
+
+    smtp = smtp_settings()
+    ready = not validate_smtp_settings(smtp, require_credentials=True)
     
     # -------------------------------------------------------------------
     # Email composition area
@@ -6717,6 +6823,8 @@ def render_email() -> None:
     name = ctx.name if ctx else "your data"
     prof = CFG.get("profile", default={})
     
+    if ss.get("email_stage") == "confirm" and "email_draft" not in ss:
+        ss["email_stage"] = "edit"
     if ss["email_stage"] == "edit":
         with st.container(border=True):
             # Recipient inputs
@@ -6758,11 +6866,8 @@ def render_email() -> None:
             else:
                 gen = []
             
-            # Attachment size warning
-            total_attached = 0
             if existing or gen:
-                # Rough size estimation - in production would check actual file sizes
-                st.caption(f"Note: {len(existing) + len(gen)} attachment(s) will be included. Ensure recipient can receive them.")
+                st.caption(f"{len(existing)} existing and {len(gen)} generated attachment(s) selected. Generated files are created only after you choose Review & send.")
             
             as_html = st.toggle("Send HTML email (with plain-text fallback)", True, key="em_html")
         
@@ -6772,21 +6877,15 @@ def render_email() -> None:
             # Build the draft spec for preview
             spec_ = EmailSpec(parse_addresses(to), subj, body, parse_addresses(cc), parse_addresses(bcc), [], as_html)
             
-            # Prepare attachments
-            try:
-                atts, temps = build_email_attachments(ctx, gen, existing) if (ctx and (gen or existing)) else ([Path(p) for p in existing], [])
-            except Exception as exc:  # noqa: BLE001
-                st.error(f"Could not prepare attachments: {exc}"); return
-            spec_.attachments = atts
+            # Preview must not generate reports or create temporary files.  Those
+            # side effects happen only after the user explicitly reviews the draft.
+            spec_.attachments = [Path(p) for p in existing]
             
             # Validate email spec
             problems = validate_email_spec(spec_)
             if problems:
                 for p in problems:
                     st.error(p)
-                # Remove temp files
-                for t in temps:
-                    Path(t).unlink(missing_ok=True)
                 return
             
             # Show attachment preview
@@ -6814,22 +6913,28 @@ def render_email() -> None:
         # Navigation buttons
         b1, b2 = st.columns([1, 3])
         if b1.button("Review & send", type="primary", key="em_review"):
-            # Final validation
+            try:
+                attachments, temps = (build_email_attachments(ctx, gen, existing)
+                                      if ctx and (gen or existing) else ([Path(p) for p in existing], []))
+                spec_.attachments = attachments
+            except Exception:  # noqa: BLE001
+                LOG.exception("Email attachment preparation failed")
+                st.error("Could not prepare the selected attachments. Try again or remove the attachment that failed.")
+                return
             problems = validate_email_spec(spec_)
             if problems:
                 for p in problems:
                     st.error(p)
-                # Clean up temps
                 for t in temps:
                     Path(t).unlink(missing_ok=True)
                 return
             
             # Store draft and move to confirmation
-            ss["email_draft"], ss["email_temps"], ss["email_rows"], ss["email_stage"] = spec_, temps, rows, "confirm"
+            ss["email_draft"], ss["email_temps"], ss["email_rows"], ss["email_stage"] = spec_, temps, email_summary_rows(ctx), "confirm"
             st.rerun()
         
         with b2.popover("Send a test email to myself"):
-            me = smtp.from_address or prof.get("email", "")
+            me = smtp.from_address or smtp.username
             st.caption(f"A short test message (no attachments, no data) goes to {me or '(set your From address in Settings)'}.")
             ok = st.checkbox("I confirm sending this test email", key="em_test_ok")
             if st.button("Send test", disabled=not (ok and ready and valid_email(me)), key="em_test"):
@@ -6871,7 +6976,8 @@ def render_email() -> None:
             
             # Send / Back buttons
             s1, s2 = st.columns([1, 4])
-            if s1.button("Send email", type="primary", disabled=not (okc and ready), key="em_send"):
+            if s1.button("Send email", type="primary", disabled=not (okc and ready) or ss.get("email_sending", False), key="em_send"):
+                ss["email_sending"] = True
                 try:
                     with st.spinner("Sending..."):
                         info = send_email(smtp, d, confirmed=okc, summary_rows=ss.get("email_rows"))
@@ -6880,10 +6986,13 @@ def render_email() -> None:
                     for t in ss.get("email_temps", []):
                         Path(t).unlink(missing_ok=True)
                     ss["email_stage"] = "edit"
-                    st.run()  # Note: should be st.rerun() but keeping consistent
+                    ss["email_sending"] = False
+                    st.rerun()
                 except EmailError as exc:
+                    ss["email_sending"] = False
                     st.error(str(exc))
                 except PermissionError as exc:
+                    ss["email_sending"] = False
                     st.error(str(exc))
             
             if not ready:
@@ -6893,6 +7002,7 @@ def render_email() -> None:
             if s2.button("Back to edit", key="em_back"):
                 for t in ss.get("email_temps", []):
                     Path(t).unlink(missing_ok=True)
+                ss["email_sending"] = False
                 ss["email_stage"] = "edit"; st.rerun()
 
 
@@ -6927,8 +7037,12 @@ def render_settings() -> None:
     st.radio("Section", SETTINGS_SECTIONS, key="settings_section", horizontal=True, label_visibility="collapsed")
     sec = ss["settings_section"]
     if sec == "Profile":
-        p = CFG.get("profile", default={})
+        p = profile_values(CFG.get("profile", default={}))
         with st.container(border=True):
+            if any(p.values()):
+                st.caption("Saved local profile. These details are separate from SMTP sender settings.")
+            else:
+                st.caption("No saved profile yet. Enter details only if you want them used in report sign-offs.")
             c1, c2 = st.columns(2)
             vals = {"name": c1.text_input("Name", p.get("name", ""), key="pf_name"), "email": c2.text_input("Email", p.get("email", ""), key="pf_email"),
                     "organization": c1.text_input("Organization", p.get("organization", ""), key="pf_org"), "role": c2.text_input("Role", p.get("role", ""), key="pf_role")}
@@ -6937,6 +7051,14 @@ def render_settings() -> None:
                     st.error("That email address is not valid.")
                 else:
                     CFG.update_section("profile", vals); st.success("Profile saved.")
+            with st.expander("Clear saved profile"):
+                clear_profile = st.checkbox("I understand this clears only my saved profile details", key="pf_clear_confirm")
+                if st.button("Clear profile", disabled=not clear_profile, key="pf_clear"):
+                    clear_saved_profile()
+                    for key in ("pf_name", "pf_email", "pf_org", "pf_role"):
+                        ss.pop(key, None)
+                    st.success("Saved profile cleared. SMTP credentials and other settings were not changed.")
+                    st.rerun()
     elif sec == "Appearance":
         t = st.radio("Theme", ["light", "dark"], index=0 if ss["theme"] == "light" else 1, horizontal=True, key="theme_pick")
         if t != ss["theme"]:
@@ -7153,11 +7275,21 @@ def render_smtp_settings() -> None:
         user = u1.text_input("Username (usually your email)", s.get("username", ""), key="sm_user")
         frm = u2.text_input("From address", s.get("from_address", ""), key="sm_from")
         pw = st.text_input("Password / app password", type="password", key="sm_pw", help="Gmail: use a 16-character App Password, never your normal password. Stored encrypted.")
+        stored_password = vault.get("smtp_password") if vault.unlocked else None
+        if stored_password:
+            st.caption("A password is stored in the unlocked vault. Leave this field blank to keep it unchanged.")
+        elif vault.exists and not vault.unlocked:
+            st.caption("The credential vault is locked. Unlock it in Security to verify or replace the stored password.")
+        if preset != s.get("preset", "Gmail"):
+            st.caption("Saving this new preset will replace the host, port, and security mode. It will not replace a stored password unless you enter a new one.")
         if preset == "Gmail":
             st.info("Gmail requires an App Password. Open the setup guide in the Email Center.")
+        candidate = SMTPSettings(host.strip(), int(port), sec, user.strip(), pw or stored_password or "", frm.strip(), float(s.get("timeout", 30)))
         if st.button("Save email settings", type="primary", key="sm_save"):
-            if frm and not valid_email(frm):
-                st.error("The From address is not valid.")
+            problems = validate_smtp_settings(candidate)
+            if problems:
+                for problem in problems:
+                    st.error(problem)
             else:
                 CFG.update_section("smtp", {"preset": preset, "host": host.strip(), "port": int(port), "security": sec, "username": user.strip(), "from_address": frm.strip()})
                 if pw:
@@ -7167,6 +7299,13 @@ def render_smtp_settings() -> None:
                         st.warning("Saved, but the password was NOT stored: unlock or create the vault in Security first.")
                 else:
                     st.success("Saved.")
+        if st.button("Test SMTP connection", key="sm_test"):
+            with st.spinner("Testing connection (no email will be sent)..."):
+                result = test_smtp_connection(candidate)
+            if result["ok"]:
+                st.success("SMTP connection succeeded. No email was sent.")
+            else:
+                st.error(result["error"])
         if vault.has("smtp_password") and st.button("Remove stored SMTP password", key="sm_del"):
             vault.delete("smtp_password"); st.rerun()
     st.caption("OAuth2 (XOAUTH2) is not implemented in this version; SMTP with app passwords is supported.")
@@ -7367,7 +7506,7 @@ def main() -> None:
         PAGE_FUNCS[page]()
     except Exception as exc:  # noqa: BLE001 - never show a raw traceback to the user
         LOG.error("Unhandled error on page %s: %s\n%s", page, exc, traceback.format_exc())
-        st.error(f"Something went wrong on this page ({type(exc).__name__}: {str(exc)[:240]}). Your data is safe. Details were written to logs/app.log.")
+        st.error("Something went wrong while rendering this page. No action was completed. Reload the page or check logs/app.log for developer details.")
         if st.button("Reload this page", key="err_reload"):
             st.rerun()
 

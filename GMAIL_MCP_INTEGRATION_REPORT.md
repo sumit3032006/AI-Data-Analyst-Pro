@@ -1,5 +1,11 @@
 # AI Data Analyst Pro - Gmail MCP Integration Report
 
+> **Archived design note — not a description of the current executable application.**
+> The referenced Gmail OAuth/MCP implementation and dependencies are not present
+> in this checkout. Gmail MCP is therefore unavailable; the supported email
+> transport is SMTP. This document is retained only as historical planning
+> material and must not be used as setup or availability guidance.
+
 ## Overview
 
 This report documents the implementation of Gmail MCP (Model-Context-Protocol style) integration for the AI Data Analyst Pro application. The integration provides OAuth 2.0-based Gmail API access as an alternative to the existing SMTP configuration, with proper tool-based API calls.
