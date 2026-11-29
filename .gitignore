@@ -74,6 +74,12 @@ htmlcov/
 backups/
 backup/
 opencode_backups/
+*.zip
+*.7z
+*.rar
+*.tar
+*.tgz
+*.gz
 test_results*.txt
 test_*.txt
 /test_attachment.py

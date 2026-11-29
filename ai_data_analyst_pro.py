@@ -2209,7 +2209,7 @@ def apply_theme(fig: Any, theme: str = "light", height: int = 340) -> Any:
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", height=height,
         font=dict(family="Inter, Segoe UI, system-ui, sans-serif", size=12, color=t["text"]),
         margin=dict(l=8, r=8, t=36, b=8), colorway=PALETTE, legend=dict(orientation="h", y=-0.2, x=0, title=None),
-        title=dict(x=0, xanchor="left", font=dict(size=14)), hoverlabel=dict(font_size=12))
+        title=dict(x=0, xanchor="left", font=dict(size=14)), hoverlabel=dict(font_size=12, bgcolor=t["bg"], bordercolor=t["border"], font_color=t["text"]))
     fig.update_xaxes(gridcolor=t["grid"], zerolinecolor=t["grid"], linecolor=t["grid"], title_font=dict(size=11))
     fig.update_yaxes(gridcolor=t["grid"], zerolinecolor=t["grid"], linecolor=t["grid"], title_font=dict(size=11))
     return fig
@@ -4969,7 +4969,7 @@ ensure_sample_data()
 # ============================================================================
 # 31. THEMES / CSS (written to assets/styles on first run so users can customise)
 # ============================================================================
-BASE_CSS = """/* adap-css v3 */
+BASE_CSS = """/* adap-css v4 */
 :root{--radius:14px;--radius-sm:10px;--font:'Segoe UI Variable','Segoe UI','Inter',system-ui,-apple-system,sans-serif;
 --shadow-sm:0 1px 2px rgba(16,24,40,.05);--shadow-md:0 12px 32px -20px rgba(16,24,40,.35);--accent-ink:#fff}
 html,body,[class*="css"],.stApp{font-family:var(--font)!important;font-size:14px;-webkit-font-smoothing:antialiased}
@@ -5095,13 +5095,13 @@ hr{border-color:var(--border);margin:1.1rem 0}
 .stTabs [data-baseweb="tab"]:hover{color:var(--text);background:var(--hover)}
 .stTabs [aria-selected="true"]{color:var(--accent)!important;background:var(--accent-soft)}
 .stTabs [data-baseweb="tab-highlight"]{background-color:var(--accent)}
-section.main [role="radiogroup"]{display:flex;flex-wrap:wrap;gap:3px;background:var(--surface-2);border:1px solid var(--border);border-radius:12px;padding:4px;width:fit-content;max-width:100%}
-section.main [role="radiogroup"] label{padding:6px 12px;border-radius:9px;cursor:pointer;border:1px solid transparent;margin:0!important;transition:background .12s ease,color .12s ease}
-section.main [role="radiogroup"] label:hover{background:var(--hover)}
-section.main [role="radiogroup"] label[data-testid="stRadioOption"][data-selected="true"]{background:var(--card);border-color:var(--border);box-shadow:var(--shadow-sm);font-weight:650;color:var(--accent)}
-section.main [role="radiogroup"] label[data-testid="stRadioOption"] p{font-size:12.5px;margin:0}
-section.main [role="radiogroup"] label[data-testid="stRadioOption"]>div>div:first-child{display:none}
-section.main [role="radiogroup"] label[data-testid="stRadioOption"]>div>div:last-child{color:inherit}
+:is(section.main,[data-testid="stMain"]) [role="radiogroup"]{display:flex;flex-wrap:wrap;gap:3px;background:var(--surface-2);border:1px solid var(--border);border-radius:12px;padding:4px;width:fit-content;max-width:100%}
+:is(section.main,[data-testid="stMain"]) [role="radiogroup"] label{padding:6px 12px;border-radius:9px;cursor:pointer;border:1px solid transparent;margin:0!important;transition:background .12s ease,color .12s ease}
+:is(section.main,[data-testid="stMain"]) [role="radiogroup"] label:hover{background:var(--hover)}
+:is(section.main,[data-testid="stMain"]) [role="radiogroup"] label[data-testid="stRadioOption"][data-selected="true"]{background:var(--card);border-color:var(--border);box-shadow:var(--shadow-sm);font-weight:650;color:var(--accent)}
+:is(section.main,[data-testid="stMain"]) [role="radiogroup"] label[data-testid="stRadioOption"] p{font-size:12.5px;margin:0}
+:is(section.main,[data-testid="stMain"]) [role="radiogroup"] label[data-testid="stRadioOption"]>div>div:first-child{display:none}
+:is(section.main,[data-testid="stMain"]) [role="radiogroup"] label[data-testid="stRadioOption"]>div>div:last-child{color:inherit}
 
 /* ---------- inputs ---------- */
 div[data-baseweb="select"]>div,.stTextInput input,.stTextArea textarea,.stNumberInput input,.stDateInput input{border-radius:10px!important;border-color:var(--border)!important;background:var(--card)!important;color:var(--text)!important;font-size:13px!important}
@@ -5160,10 +5160,10 @@ div[data-baseweb="select"] [data-baseweb="tag"]{background:var(--accent-soft)!im
   .metric-grid{grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}
   .kpi .v,.metric .v{font-size:20px}
   .appbar .ab-sub{white-space:normal}
-  section.main [data-testid="stHorizontalBlock"]{flex-wrap:wrap!important;gap:.55rem!important}
-  section.main [data-testid="stColumn"]{min-width:100%!important;flex:1 1 100%!important;width:100%!important}
-  section.main [data-testid="stHorizontalBlock"] [data-testid="stColumn"]:has(> div > .stButton){min-width:0!important}
-  section.main [data-testid="stHorizontalBlock"] [data-testid="stColumn"]:has(> div > .stDownloadButton){min-width:0!important}
+  :is(section.main,[data-testid="stMain"]) [data-testid="stHorizontalBlock"]{flex-wrap:wrap!important;gap:.55rem!important}
+  :is(section.main,[data-testid="stMain"]) [data-testid="stColumn"]{min-width:100%!important;flex:1 1 100%!important;width:100%!important}
+  :is(section.main,[data-testid="stMain"]) [data-testid="stHorizontalBlock"] [data-testid="stColumn"]:has(> div > .stButton){min-width:0!important}
+  :is(section.main,[data-testid="stMain"]) [data-testid="stHorizontalBlock"] [data-testid="stColumn"]:has(> div > .stDownloadButton){min-width:0!important}
   .insight .t{font-size:13px}
   [data-testid="stSidebar"] .block-container{padding:.8rem .55rem 1rem}
   .stTabs [data-baseweb="tab-list"]{overflow-x:auto;flex-wrap:nowrap}
@@ -5180,16 +5180,117 @@ div[data-baseweb="select"] [data-baseweb="tag"]{background:var(--accent-soft)!im
   .empty-state{padding:.8rem .2rem .2rem}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+
+/* ======================= v4 polish layer: colour, depth, motion ======================= */
+html{scroll-behavior:smooth}
+::selection{background:var(--accent-soft);color:var(--text)}
+.stApp{background-color:var(--bg);background-image:var(--bg-image);background-attachment:fixed}
+header[data-testid="stHeader"]{background:transparent!important;backdrop-filter:none}
+@keyframes adapRise{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+@keyframes adapGlow{0%,100%{box-shadow:0 0 0 0 var(--accent-soft)}50%{box-shadow:0 0 0 6px var(--accent-soft)}}
+.hero,.metric,.kpi,.insight,.side-card,.empty-state{animation:adapRise .28s ease-out both}
+
+/* ---------- hero banner ---------- */
+.hero{position:relative;overflow:hidden;padding:1.15rem 1.3rem 1.2rem;margin-bottom:.9rem;border:1px solid var(--accent-border);border-radius:18px;
+  background:linear-gradient(135deg,var(--accent-soft) 0%,transparent 72%),var(--card);box-shadow:var(--shadow-sm)}
+.hero::after{content:"";position:absolute;right:-60px;top:-70px;width:230px;height:230px;border-radius:50%;background:var(--grad);opacity:.10;filter:blur(2px);pointer-events:none}
+.hero .eyebrow{display:inline-flex;align-items:center;gap:7px;padding:3px 10px;border-radius:99px;background:var(--card);border:1px solid var(--accent-border);letter-spacing:.1em}
+.hero .eyebrow::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--grad)}
+.hero h1{background:var(--grad);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:var(--accent)}
+.hero p{position:relative;z-index:1}
+
+/* ---------- sidebar ---------- */
+[data-testid="stSidebar"]{background:linear-gradient(180deg,var(--surface) 0%,var(--surface-2) 100%)}
+.brand-mark{background:var(--grad);box-shadow:0 8px 18px -8px var(--accent)}
+[data-testid="stSidebar"] [role="radiogroup"] label{position:relative;transition:background .15s ease,color .15s ease,transform .15s ease,border-color .15s ease}
+[data-testid="stSidebar"] [role="radiogroup"] label:hover{transform:translateX(3px)}
+[data-testid="stSidebar"] label[data-testid="stRadioOption"][data-selected="true"],
+[data-testid="stSidebar"] label[data-baseweb="radio"]:has(input:checked){background:linear-gradient(90deg,var(--accent-soft),transparent 120%);color:var(--accent);font-weight:650;border-color:var(--accent-border);box-shadow:inset 3px 0 0 var(--accent)}
+[data-testid="stSidebar"] label[data-baseweb="radio"]:has(input:checked) p{color:var(--accent);font-weight:650}
+[data-testid="stSidebar"] label[data-baseweb="radio"]>div:first-child{display:none}
+.side-card{background:linear-gradient(135deg,var(--accent-soft) 0%,transparent 80%),var(--card);border-color:var(--accent-border)}
+
+/* ---------- KPI cards: each one gets its own colour ---------- */
+.metric-grid>.metric,.metric-grid>.kpi{--k:var(--accent)}
+.metric-grid>*:nth-child(8n+1){--k:#4F6BED}.metric-grid>*:nth-child(8n+2){--k:#14B8A6}
+.metric-grid>*:nth-child(8n+3){--k:#F59E0B}.metric-grid>*:nth-child(8n+4){--k:#8B5CF6}
+.metric-grid>*:nth-child(8n+5){--k:#0EA5E9}.metric-grid>*:nth-child(8n+6){--k:#EC4899}
+.metric-grid>*:nth-child(8n+7){--k:#84CC16}.metric-grid>*:nth-child(8n+8){--k:#EF4444}
+.kpi,.metric{box-sizing:border-box}
+.kpi::before,.metric::before{background:var(--k,var(--accent));opacity:1;width:4px}
+.kpi::after,.metric::after{content:"";position:absolute;right:-26px;top:-26px;width:84px;height:84px;border-radius:50%;background:var(--k,var(--accent));opacity:.07;transition:opacity .2s ease,transform .25s ease;pointer-events:none}
+.kpi:hover::after,.metric:hover::after{opacity:.16;transform:scale(1.25)}
+.kpi:hover,.metric:hover{transform:translateY(-3px);box-shadow:var(--shadow-md);border-color:var(--k,var(--border-strong))}
+.kpi .v,.metric .v{font-size:25px}
+
+/* ---------- cards, insights, steps ---------- */
+[data-testid="stVerticalBlockBorderWrapper"]:hover{box-shadow:var(--shadow-md)}
+.insight{border-left-width:4px;transition:transform .15s ease,box-shadow .15s ease,border-color .15s ease}
+.insight:hover{transform:translateX(2px);border-color:var(--accent-border)}
+.step.now .dot{animation:adapGlow 2s ease-in-out infinite}
+.step.done .dot{background:var(--grad);border-color:transparent}
+.empty-state .empty-icon,.start-hero .empty-icon{background:var(--grad);color:var(--accent-ink);border:0;box-shadow:0 12px 24px -14px var(--accent)}
+
+/* ---------- buttons ---------- */
+.stButton>button,.stDownloadButton>button,.stFormSubmitButton>button{border-radius:11px;transition:transform .12s ease,box-shadow .15s ease,border-color .15s ease,background .15s ease,color .15s ease}
+.stButton>button:hover,.stDownloadButton>button:hover,.stFormSubmitButton>button:hover{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);transform:translateY(-1px);box-shadow:0 8px 18px -12px var(--accent)}
+.stButton>button:active,.stDownloadButton>button:active,.stFormSubmitButton>button:active{transform:translateY(1px) scale(.99);box-shadow:none}
+.stButton>button[kind="primary"],.stDownloadButton>button[kind="primary"],.stFormSubmitButton>button[kind="primary"]{background:var(--grad);border-color:transparent;color:var(--accent-ink);box-shadow:0 10px 22px -12px var(--accent)}
+.stButton>button[kind="primary"]:hover,.stDownloadButton>button[kind="primary"]:hover,.stFormSubmitButton>button[kind="primary"]:hover{background:var(--grad);filter:brightness(1.07) saturate(1.05);border-color:transparent;color:var(--accent-ink);box-shadow:0 14px 26px -12px var(--accent)}
+.stButton>button p,.stDownloadButton>button p{color:inherit}
+
+/* ---------- tabs ---------- */
+.stTabs [data-baseweb="tab-list"]{gap:6px;border-bottom:1px solid var(--border)}
+.stTabs [data-baseweb="tab"]{border-radius:10px 10px 0 0;transition:background .15s ease,color .15s ease}
+.stTabs [aria-selected="true"]{background:linear-gradient(180deg,transparent,var(--accent-soft))}
+.stTabs [data-baseweb="tab-highlight"]{background:var(--grad);height:3px;border-radius:3px}
+
+/* ---------- segmented radios (work on old and new Streamlit markup) ---------- */
+:is(section.main,[data-testid="stMain"]) [role="radiogroup"]{display:flex;flex-wrap:wrap;gap:3px;background:var(--surface-2);border:1px solid var(--border);border-radius:12px;padding:4px;width:fit-content;max-width:100%}
+:is(section.main,[data-testid="stMain"]) [role="radiogroup"] label{padding:6px 12px;border-radius:9px;cursor:pointer;margin:0!important;border:1px solid transparent;transition:background .15s ease,color .15s ease,box-shadow .15s ease}
+:is(section.main,[data-testid="stMain"]) [role="radiogroup"] label:hover{background:var(--hover)}
+:is(section.main,[data-testid="stMain"]) label[data-baseweb="radio"]:has(input:checked){background:var(--card);border-color:var(--accent-border);box-shadow:var(--shadow-sm);color:var(--accent);font-weight:650}
+:is(section.main,[data-testid="stMain"]) label[data-baseweb="radio"]>div:first-child{display:none}
+:is(section.main,[data-testid="stMain"]) label[data-baseweb="radio"] p{font-size:12.5px;margin:0}
+
+/* ---------- inputs, progress, chat, uploader ---------- */
+[data-testid="stProgress"]>div>div{background-image:var(--grad)}
+[data-testid="stProgress"] div[role="progressbar"]>div{background-image:var(--grad)}
+[data-testid="stChatMessage"]{transition:box-shadow .15s ease}
+[data-testid="stChatMessage"]:hover{box-shadow:var(--shadow-md)}
+[data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-user"]){background:linear-gradient(135deg,var(--accent-soft),transparent 90%),var(--card)}
+[data-testid="stChatInput"]{box-shadow:var(--shadow-md);border:1px solid var(--accent-border)}
+[data-testid="stChatInput"]:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+[data-testid="stFileUploaderDropzone"]{background:linear-gradient(135deg,var(--accent-soft),transparent 80%),var(--surface-2);border-color:var(--accent-border)}
+[data-testid="stFileUploaderDropzone"]:hover{transform:translateY(-1px);box-shadow:var(--shadow-md)}
+[data-testid="stMetric"]{border-left:4px solid var(--accent);transition:transform .15s ease,box-shadow .15s ease}
+[data-testid="stMetric"]:hover{transform:translateY(-2px);box-shadow:var(--shadow-md)}
+[data-testid="stExpander"] details{transition:border-color .15s ease,box-shadow .15s ease}
+[data-testid="stExpander"] details:hover{border-color:var(--accent-border)!important;box-shadow:var(--shadow-md)}
+[data-testid="stDataFrame"]{transition:box-shadow .15s ease}
+[data-testid="stDataFrame"]:hover{box-shadow:var(--shadow-md)}
+a{text-underline-offset:3px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+
+@media (max-width:900px){.hero{padding:.9rem 1rem}.hero::after{display:none}}
+@media (prefers-reduced-motion:reduce){.hero,.metric,.kpi,.insight,.side-card,.empty-state,.step.now .dot{animation:none!important}}
 """
-LIGHT_VARS = """/* adap-css v3 */:root{--bg:#F7F8FB;--surface:#FFFFFF;--surface-2:#F2F4F8;--card:#FFFFFF;--text:#111827;--text-2:#475467;--muted:#667085;
+
+
+LIGHT_VARS = """/* adap-css v4 */:root{--bg:#F7F8FB;--surface:#FFFFFF;--surface-2:#F2F4F8;--card:#FFFFFF;--text:#111827;--text-2:#475467;--muted:#667085;
 --border:#E3E7EE;--border-strong:#CBD5E1;--accent:#4F6BED;--accent-strong:#3D55D9;--accent-soft:#EEF1FE;--accent-border:#C7D2FE;--accent-ink:#FFFFFF;
 --hover:#F2F4F8;--ok:#0E9F6E;--ok-soft:#ECFDF5;--ok-border:#A7F3D0;--ok-ink:#047857;--warn:#D97706;--warn-soft:#FFFBEB;--warn-border:#FDE68A;--warn-ink:#92400E;
---bad:#DC2626;--bad-soft:#FEF2F2;--bad-border:#FECACA;--bad-ink:#B91C1C}"""
-DARK_VARS = """/* adap-css v3 */:root{--bg:#0B0E14;--surface:#11151C;--surface-2:#171C25;--card:#12161E;--text:#E7EAF0;--text-2:#B7C0CD;--muted:#8C96A7;
+--bad:#DC2626;--bad-soft:#FEF2F2;--bad-border:#FECACA;--bad-ink:#B91C1C;
+--grad:linear-gradient(135deg,#4F6BED 0%,#7C5CFA 100%);--accent-2:#14B8A6;
+--bg-image:radial-gradient(900px 420px at 92% -8%,rgba(124,92,250,.10),transparent 62%),radial-gradient(800px 380px at -4% 2%,rgba(20,184,166,.09),transparent 60%)}"""
+DARK_VARS = """/* adap-css v4 */:root{--bg:#0B0E14;--surface:#11151C;--surface-2:#171C25;--card:#12161E;--text:#E7EAF0;--text-2:#B7C0CD;--muted:#8C96A7;
 --border:#232936;--border-strong:#354052;--accent:#8B9DFF;--accent-strong:#A5B4FF;--accent-soft:#1B2340;--accent-border:#2F3D6B;--accent-ink:#0B1020;
 --hover:#1A2029;--ok:#34D399;--ok-soft:#0D2A22;--ok-border:#14532D;--ok-ink:#6EE7B7;--warn:#FBBF24;--warn-soft:#2A2210;--warn-border:#78350F;--warn-ink:#FCD34D;
---bad:#F87171;--bad-soft:#2A1416;--bad-border:#7F1D1D;--bad-ink:#FCA5A5}
-.stApp,[data-testid='stHeader']{background:var(--bg)!important;color:var(--text)}
+--bad:#F87171;--bad-soft:#2A1416;--bad-border:#7F1D1D;--bad-ink:#FCA5A5;
+--grad:linear-gradient(135deg,#7C93FF 0%,#A184FF 100%);--accent-2:#2DD4BF;
+--bg-image:radial-gradient(900px 420px at 92% -8%,rgba(139,157,255,.16),transparent 62%),radial-gradient(800px 380px at -4% 2%,rgba(45,212,191,.10),transparent 60%)}
+.stApp{background-color:var(--bg)!important;color:var(--text)}
+[data-testid='stHeader']{background:transparent!important}
 p,span,label,li,div{color:inherit}
 [data-testid="stSidebar"],[data-testid="stVerticalBlockBorderWrapper"],[data-testid="stExpander"] details{background:var(--surface)}
 .kpi,.metric,.side-card{background:var(--card)}
@@ -5200,6 +5301,9 @@ div[data-baseweb="select"]>div,.stTextInput input,.stTextArea textarea,.stNumber
 """
 
 
+CSS_VERSION_MARK = "/* adap-css v4 */"
+
+
 def ensure_style_files() -> None:
     for name, content in (("base.css", BASE_CSS), ("theme_light.css", LIGHT_VARS), ("theme_dark.css", DARK_VARS)):
         p = DIRS["styles"] / name
@@ -5207,7 +5311,7 @@ def ensure_style_files() -> None:
         stale = False
         if p.exists():
             first = p.read_text(encoding="utf-8", errors="ignore").lstrip()[:20]
-            stale = first.startswith("/* adap-css v") and not first.startswith("/* adap-css v3 */")
+            stale = first.startswith("/* adap-css v") and not first.startswith(CSS_VERSION_MARK)
         if not p.exists() or stale:
             p.write_text(content.strip() + "\n", encoding="utf-8")
 
@@ -7152,32 +7256,39 @@ def render_ai_settings() -> None:
 
     d1, d2 = st.columns(2)
     with d1:
-        st.checkbox("Enable usage tracking", value=True, key="ai_usage_tracking", help="Track AI requests persistently. Disable to stop recording.")
+        st.checkbox("Enable usage tracking", value=bool(ss.get("ai_usage_tracking", True)), key="ai_usage_tracking_cb",
+                    on_change=lambda: ss.__setitem__("ai_usage_tracking", bool(ss["ai_usage_tracking_cb"])),
+                    help="Track AI requests persistently. Disable to stop recording. Only metadata is stored, never prompts or data.")
     with d2:
         global_cap = int(CFG.get("ai", default={}).get("max_tokens", 1200))
         st.caption(f"Output caps: planning ≤ {min(PLAN_MAX_TOKENS, global_cap)}, "
                    f"explanation ≤ {min(EXPLANATION_MAX_TOKENS, global_cap)} tokens. "
                    "The global 'Max tokens' above is the ceiling; no separate control is needed.")
 
-    st.session_state["ai_daily_token_limit"] = st.number_input("Daily token usage warning (0 = none)", 0, 500000, int(CFG.get("ai_usage", default={}).get("daily_token_limit", 0)), key="ai_daily_token_limit_input",
-                                                                     help="Show a warning when this many tokens are used in a session day (UTC reset).")
-    st.session_state["ai_daily_spending_limit"] = st.number_input("Daily spending limit (USD, 0 = none)", 0, 100.0, float(CFG.get("ai_usage", default={}).get("daily_spending_limit_usd", 0)), key="ai_daily_spending_limit_input",
-                                                                      help="Show a warning when estimated spending reaches this amount in a session day (UTC reset).")
+    limits = CFG.get("ai_usage", default={}) or {}
+    l1, l2 = st.columns(2)
+    tok_limit = int(l1.number_input("Daily token usage warning (0 = none)", min_value=0, max_value=5_000_000,
+                                    value=int(limits.get("daily_token_limit", 0) or 0), step=1000, key="ai_daily_token_limit_input",
+                                    help="Show a warning when this many tokens are used in a day (UTC reset)."))
+    cost_limit = float(l2.number_input("Daily spending limit (USD, 0 = none)", min_value=0.0, max_value=1000.0,
+                                       value=float(limits.get("daily_spending_limit_usd", 0.0) or 0.0), step=0.5, format="%.2f",
+                                       key="ai_daily_spending_limit_input",
+                                       help="Show a warning when estimated spending reaches this amount in a day (UTC reset)."))
+    ss["ai_daily_token_limit"], ss["ai_daily_spending_limit"] = tok_limit, cost_limit
+    if tok_limit != int(limits.get("daily_token_limit", 0) or 0) or cost_limit != float(limits.get("daily_spending_limit_usd", 0.0) or 0.0):
+        CFG.update_section("ai_usage", {"daily_token_limit": tok_limit, "daily_spending_limit_usd": cost_limit})
 
     # Check daily limits and warn
     if st.session_state.get("ai_usage_tracking", True):
-        today_str = datetime.utcnow().strftime("%Y-%m-%d")
-        # Check daily totals from the tracker
-        daily_records = tracker.get_recent(start_date=today_str, end_date=today_str)
-        daily_input = sum(r["input_tokens"] for r in daily_records)
-        daily_output = sum(r["output_tokens"] for r in daily_records)
-        daily_total = daily_input + daily_output
-        daily_cost = sum(r["estimated_cost_usd"] for r in daily_records)
+        today_str = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+        # Daily totals come from a SQL aggregate (a record list is capped and would under-count busy days).
+        day = tracker.get_summary(start_date=today_str, end_date=today_str)
+        daily_total, daily_cost = day["total_tokens"], day["estimated_cost_usd"]
 
         if st.session_state.get("ai_daily_token_limit", 0) > 0 and daily_total >= st.session_state["ai_daily_token_limit"]:
-            st.warning(f"[WARNING]  Daily token limit reached: {daily_total} / {st.session_state['ai_daily_token_limit']} tokens used today.")
+            st.warning(f"Daily token limit reached: {daily_total} / {st.session_state['ai_daily_token_limit']} tokens used today.")
         if st.session_state.get("ai_daily_spending_limit", 0) > 0 and daily_cost >= st.session_state["ai_daily_spending_limit"]:
-            st.warning(f"[WARNING]  Daily spending limit reached: ${daily_cost:.6f} / ${st.session_state['ai_daily_spending_limit']:.2f} spent today.")
+            st.warning(f"Daily spending limit reached: ${daily_cost:.6f} / ${st.session_state['ai_daily_spending_limit']:.2f} spent today.")
 
     # --- AI Usage Dashboard (Phase 5) ---
     st.markdown("### AI Usage Dashboard")
@@ -7207,28 +7318,32 @@ def render_usage_dashboard(tracker: Any) -> None:
     st.metric("Success rate", f"{summary['success_rate_percent']}%")
     # Filters
     st.markdown("#### Filters")
+    known_models = sorted(tracker.get_model_breakdown().keys())
     c1, c2, c3 = st.columns(3)
     with c1:
-        filter_provider = st.selectbox("Provider", ["All"] + ["openrouter", "openai", "anthropic", "ollama", "groq"], index=0, key="diag_filter_provider")
+        filter_provider = st.selectbox("Provider", ["All", "openrouter", "openai", "anthropic", "ollama", "groq", "localhost"], index=0, key="diag_filter_provider")
     with c2:
-        filter_model = st.selectbox("Model", ["All"] + ["gpt-4o-mini", "gpt-4o", "gpt-4-turbo", "aion-labs/aion-2.0", "unknown"], index=0, key="diag_filter_model")
+        filter_model = st.selectbox("Model", ["All"] + known_models, index=0, key="diag_filter_model")
     with c3:
         filter_task = st.selectbox("Task type", ["All", "planning", "explanation", "other"], index=0, key="diag_filter_task")
-    # Date range
+    today = dt.datetime.now(dt.timezone.utc).date()
     col1, col2 = st.columns(2)
     with col1:
-        start_date = st.date_input("Start date", value=(datetime.utcnow() - timedelta(days=30)).date(), key="diag_start_date")
+        start_date = st.date_input("Start date", value=today - dt.timedelta(days=30), key="diag_start_date")
     with col2:
-        end_date = st.date_input("End date", value=datetime.utcnow().date(), key="diag_end_date")
-    # Apply filters and show records
-    records = tracker.get_recent(
-        provider="openrouter" if filter_provider != "All" else None,
-        model=filter_model if filter_model != "All" else None,
-        task_type=filter_task if filter_task != "All" else None,
-        start_date=None,
-        end_date=None,
-        limit=200,
-    )
+        end_date = st.date_input("End date", value=today, key="diag_end_date")
+    if start_date > end_date:
+        st.warning("The start date is after the end date, so no records can match.")
+    flt = dict(provider=None if filter_provider == "All" else filter_provider,
+               model=None if filter_model == "All" else filter_model,
+               task_type=None if filter_task == "All" else filter_task,
+               start_date=start_date, end_date=end_date)
+    records = tracker.get_recent(limit=200, **flt)
+    fsum = tracker.get_summary(**flt)
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Matching requests", fsum["total_requests"])
+    m2.metric("Matching tokens", f"{fsum['total_tokens']:,}")
+    m3.metric("Matching cost (USD)", f"${fsum['estimated_cost_usd']:.6f}")
     # Table of usage records
     st.markdown("#### Detailed Usage")
     if records:
@@ -7246,9 +7361,8 @@ def render_usage_dashboard(tracker: Any) -> None:
                 "Duration (ms)": r["duration_ms"],
                 "Status": "Success" if r["success"] else "Failed",
             })
-        import pandas as pd
         df = pd.DataFrame(df_data)
-        st.dataframe(df, hide_index=True, use_container_width=True)
+        st.dataframe(df, hide_index=True, **STRETCH)
     else:
         st.info("No records match the selected filters.")
     if st.button("Close", key="close_usage_dashboard"):
@@ -7388,7 +7502,7 @@ def render_workspace_history() -> None:
                 else:
                     flash("warning", "This session was saved without data. Re-upload the files; its cleaning log and settings are shown in the session file.")
                 st.rerun()
-            with c3.popover("Delete", use_container_width=True):
+            with c3.popover("Delete", **STRETCH):
                 st.caption("Delete this saved session? Dataset copies stored in the workspace are removed; uploaded originals and exports are untouched.")
                 if st.button("Confirm delete", key=f"sd_{s['id']}", type="primary", **STRETCH):
                     WS.delete_session(s["id"]); st.rerun()

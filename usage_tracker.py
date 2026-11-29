@@ -1,418 +1,325 @@
-"""
-AI Usage Monitor — Track token consumption, cost, and metrics for AI provider requests.
+"""AI usage tracking for AI Data Analyst Pro.
 
-Features:
-- Provider-aware token extraction from API responses
-- Explicit ACTUAL vs ESTIMATED token accounting
-- Cost calculation via model-specific pricing registry
-- Persistent SQLite storage across app restarts
-- Dashboard-ready data structures
-- No logging of sensitive prompt/content
-- Fail-safe: tracking failures don't crash AI operations
-"""
+Stores one row per AI provider request in a local SQLite database (``storage/ai_usage.db``).
+Only metadata is stored: provider, model, token counts, cost, timing, status.
+Prompts, answers, data and API keys are NEVER written here.
 
-import json
-import sqlite3
-import time
+Public API (imported by ai_data_analyst_pro.py and the test-suite):
+    get_tracker, record_ai_call, UsageTracker, normalize_usage, estimate_tokens,
+    PRICING_REGISTRY, TASK_PLANNING, TASK_EXPLANATION, TASK_OTHER
+"""
+from __future__ import annotations
+
+import math
 import os
-import re
-from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+import sqlite3
+import threading
+import uuid
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
 
-# ---------------------------------------------------------------------------
-# Pricing registry — model-specific input/output token prices (USD)
-# Update these values without touching the tracking engine.
-# ---------------------------------------------------------------------------
-
-# Prices are USD PER TOKEN (not per 1K tokens). Example: $0.15 / 1M tokens
-# is 0.00000015 here. Static registry — no live lookup on request paths.
-PRICING_REGISTRY: Dict[str, Dict[str, float]] = {
-    # OpenAI models (published list prices, USD per token)
-    "gpt-4o-mini": {"input_price": 0.00000015, "output_price": 0.00000060},
-    "gpt-4o": {"input_price": 0.00000250, "output_price": 0.00001000},
-    "gpt-4-turbo": {"input_price": 0.00001000, "output_price": 0.00003000},
-    "gpt-4": {"input_price": 0.00003000, "output_price": 0.00006000},
-    "gpt-3.5-turbo": {"input_price": 0.00000050, "output_price": 0.00000150},
-    # OpenRouter models (APPROXIMATE — verify against provider before relying on cost)
-    "aion-labs/aion-2.0": {"input_price": 0.00000050, "output_price": 0.00000050},
-    "default": {"input_price": 0.00000100, "output_price": 0.00000200},
-}
-
-CURRENCY = "USD"
-INR_PER_USD = 83.0  # Configurable; label as approximate
-
-# Task types — keep stable strings so dashboard filters work.
 TASK_PLANNING = "planning"
 TASK_EXPLANATION = "explanation"
 TASK_OTHER = "other"
 
-# Pricing source metadata (stated explicitly; not a live lookup per request)
-PRICING_SOURCE = "Static registry in usage_tracker.py (manual updates)."
-PRICING_SOURCE_DATE = "2026-11-24"
+# USD per 1 million tokens (input, output). These are ESTIMATES used only when the provider
+# does not report a cost itself. Unknown models fall back to "default" (never silently zero).
+PRICING_REGISTRY: dict[str, dict[str, float]] = {
+    "default": {"input": 1.00, "output": 3.00},
+    "gpt-4o-mini": {"input": 0.15, "output": 0.60},
+    "gpt-4o": {"input": 2.50, "output": 10.00},
+    "gpt-4-turbo": {"input": 10.00, "output": 30.00},
+    "gpt-4.1-mini": {"input": 0.40, "output": 1.60},
+    "gpt-4.1": {"input": 2.00, "output": 8.00},
+    "o3-mini": {"input": 1.10, "output": 4.40},
+    "claude-3-5-haiku": {"input": 0.80, "output": 4.00},
+    "claude-3-5-sonnet": {"input": 3.00, "output": 15.00},
+    "claude-3-haiku": {"input": 0.25, "output": 1.25},
+    "llama-3.1-8b": {"input": 0.05, "output": 0.08},
+    "llama-3.3-70b": {"input": 0.60, "output": 0.80},
+}
+
+_CORE_COLUMNS = (
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL, timestamp TEXT, provider TEXT, model TEXT, "
+    "task_type TEXT, input_tokens INTEGER DEFAULT 0, output_tokens INTEGER DEFAULT 0, total_tokens INTEGER DEFAULT 0, "
+    "estimated_cost_usd REAL DEFAULT 0, actual_cost_usd REAL DEFAULT 0, duration_ms INTEGER DEFAULT 0, "
+    "success INTEGER DEFAULT 1, error_category TEXT, streaming INTEGER DEFAULT 0, retry_count INTEGER DEFAULT 0, "
+    "session_id TEXT, notes TEXT"
+)
+# Columns added in later versions. Older databases are migrated in place (nothing is deleted).
+_MIGRATIONS: dict[str, str] = {
+    "tokens_source": "TEXT DEFAULT 'estimated'",
+    "finish_reason": "TEXT",
+    "configured_model": "TEXT",
+    "returned_model": "TEXT DEFAULT ''",
+    "model_source": "TEXT DEFAULT 'configured'",
+}
+_SCHEMA_MARKER = "__schema__"  # legacy marker rows from old versions: kept, but never counted
+_INIT_LOCK = threading.RLock()
 
 
-def estimate_tokens(text: str) -> int:
-    """Cheap, clearly-labelled ESTIMATE (~4 chars/token). Never reported as ACTUAL."""
-    if not text:
+def estimate_tokens(text: Any) -> int:
+    """Cheap, provider-independent estimate (~4 characters per token)."""
+    s = "" if text is None else str(text)
+    return (len(s) + 3) // 4
+
+
+def _int(v: Any) -> int:
+    try:
+        return max(0, int(v))
+    except (TypeError, ValueError):
         return 0
-    return max(1, int(len(text) / 4))
 
 
-def normalize_usage(raw: Any) -> Dict[str, Any]:
-    """Normalize provider usage fields into {input_tokens, output_tokens, total_tokens, cost}."""
-    out: Dict[str, Any] = {"input_tokens": None, "output_tokens": None,
-                           "total_tokens": None, "cost": None, "available": False}
-    if not isinstance(raw, dict):
+def normalize_usage(usage: Optional[dict[str, Any]]) -> dict[str, Any]:
+    """Normalise a provider 'usage' object (OpenAI style or input/output style)."""
+    out: dict[str, Any] = {"available": False, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "cost": 0.0}
+    if not isinstance(usage, dict) or not usage:
         return out
-    it = raw.get("prompt_tokens", raw.get("input_tokens"))
-    ot = raw.get("completion_tokens", raw.get("output_tokens"))
-    tt = raw.get("total_tokens")
-    if it is None and ot is None and tt is None:
-        return out
-    def _as_int(v: Any) -> int:
-        try:
-            return max(0, int(v))
-        except (TypeError, ValueError):
-            return 0
-    out["input_tokens"] = _as_int(it) if it is not None else None
-    out["output_tokens"] = _as_int(ot) if ot is not None else None
-    out["total_tokens"] = _as_int(tt) if tt is not None else (
-        (out["input_tokens"] or 0) + (out["output_tokens"] or 0))
-    cost = raw.get("cost")
-    if isinstance(cost, (int, float)):
-        out["cost"] = float(cost)
-    out["available"] = True
+    has_in = any(k in usage for k in ("prompt_tokens", "input_tokens"))
+    has_out = any(k in usage for k in ("completion_tokens", "output_tokens"))
+    tin = _int(usage.get("prompt_tokens", usage.get("input_tokens")))
+    tout = _int(usage.get("completion_tokens", usage.get("output_tokens")))
+    total = _int(usage.get("total_tokens")) or (tin + tout)
+    try:
+        cost = float(usage.get("cost") or 0.0)
+    except (TypeError, ValueError):
+        cost = 0.0
+    out.update({"available": bool(has_in or has_out or usage.get("total_tokens")),
+                "input_tokens": tin, "output_tokens": tout, "total_tokens": total, "cost": cost})
     return out
 
 
-# ---------------------------------------------------------------------------
-# SQLite schema
-# ---------------------------------------------------------------------------
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS ai_usage_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    request_id TEXT NOT NULL,
-    timestamp TEXT NOT NULL,
-    provider TEXT NOT NULL,
-    model TEXT NOT NULL,
-    task_type TEXT NOT NULL,
-    input_tokens INTEGER NOT NULL DEFAULT 0,
-    output_tokens INTEGER NOT NULL DEFAULT 0,
-    total_tokens INTEGER NOT NULL DEFAULT 0,
-    estimated_cost_usd REAL NOT NULL DEFAULT 0.0,
-    actual_cost_usd REAL NOT NULL DEFAULT 0.0,
-    duration_ms INTEGER NOT NULL DEFAULT 0,
-    success INTEGER NOT NULL DEFAULT 1,
-    error_category TEXT,
-    streaming INTEGER NOT NULL DEFAULT 0,
-    retry_count INTEGER NOT NULL DEFAULT 0,
-    session_id TEXT,
-    tokens_source TEXT NOT NULL DEFAULT 'estimated',
-    finish_reason TEXT,
-    configured_model TEXT,
-    returned_model TEXT,
-    model_source TEXT NOT NULL DEFAULT 'configured',
-    notes TEXT  -- brief summary; no prompt/body content
-);
-
--- Schema version lives in its own single-row table. Marker rows in
--- ai_usage_log caused duplicates on every tracker instantiation; no new
--- markers are inserted, and any pre-existing marker rows are left intact.
-CREATE TABLE IF NOT EXISTS ai_usage_meta (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-"""
-
-# ---------------------------------------------------------------------------
-# Helper: derive a session ID from the current Streamlit session if available
-# ---------------------------------------------------------------------------
-
-def _get_session_id() -> Optional[str]:
-    """Try to retrieve the Streamlit session ID from the global session state."""
-    try:
-        import streamlit as st
-        ss = st.session_state
-        sid = ss.get("session_id", None)
-        if sid:
-            return str(sid)
-    except Exception:
-        pass
-    return None
-
-
 def _tracking_enabled() -> bool:
-    """Honour the Settings toggle without hard-depending on Streamlit."""
+    """User toggle (Settings → AI usage). Defaults to on; never raises."""
     try:
-        import streamlit as st
+        import streamlit as st  # imported lazily so the module also works without Streamlit
+
         return bool(st.session_state.get("ai_usage_tracking", True))
-    except Exception:
+    except Exception:  # noqa: BLE001
         return True
 
 
-# ---------------------------------------------------------------------------
-# Core tracker class
-# ---------------------------------------------------------------------------
+def _clean(v: Any, limit: int = 200) -> str:
+    return "" if v is None else str(v).replace("\n", " ")[:limit]
+
+
+def _day(v: Any) -> Optional[str]:
+    if v in (None, ""):
+        return None
+    if isinstance(v, (datetime, date)):
+        return v.strftime("%Y-%m-%d")
+    return str(v)[:10]
+
 
 class UsageTracker:
-    """
-    Centralized AI usage tracking service.
+    """SQLite-backed usage log. Safe to create many times and from several threads."""
 
-    Responsibilities:
-    - Record every AI provider request with full metrics.
-    - Distinguish provider-reported ACTUAL tokens from ESTIMATED tokens.
-    - Calculate cost via a model-specific pricing registry.
-    - Persist records to SQLite for across-restart visibility.
-    - Provide summary statistics for dashboard rendering.
-    - Never store prompt bodies, email contents, or API keys.
-    """
+    def __init__(self, db_path: str | os.PathLike[str] = ":memory:") -> None:
+        self.db_path = str(db_path)
+        self._lock = threading.RLock()
+        self._memory = self.db_path == ":memory:"
+        self._mem_conn: Optional[sqlite3.Connection] = None
+        if not self._memory:
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._init_schema()
 
-    def __init__(self, db_path: Optional[str] = None) -> None:
-        self.db_path = db_path or self._default_db_path()
-        self._init_db()
+    # ---- connection helpers -------------------------------------------------------------
+    def _connect(self) -> sqlite3.Connection:
+        if self._memory:
+            if self._mem_conn is None:
+                self._mem_conn = sqlite3.connect(":memory:", check_same_thread=False)
+                self._mem_conn.row_factory = sqlite3.Row
+            return self._mem_conn
+        conn = sqlite3.connect(self.db_path, timeout=30)
+        conn.row_factory = sqlite3.Row
+        return conn
 
-    # -------------------------------------------------------------------
-    # Database initialization
-    # -------------------------------------------------------------------
+    def _run(self, sql: str, params: tuple = (), *, write: bool = False) -> list[sqlite3.Row]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.execute(sql, params)
+                rows = cur.fetchall() if not write else []
+                if write:
+                    conn.commit()
+                return rows
+            finally:
+                if not self._memory:
+                    conn.close()
 
-    def _default_db_path(self) -> str:
-        # Next to this module (project root when installed as a plain script).
-        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "ai_usage.db")
+    def _init_schema(self) -> None:
+        with _INIT_LOCK, self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(f"CREATE TABLE IF NOT EXISTS ai_usage_log ({_CORE_COLUMNS})")
+                have = {r["name"] for r in conn.execute("PRAGMA table_info(ai_usage_log)").fetchall()}
+                for col, ddl in _MIGRATIONS.items():
+                    if col not in have:
+                        try:
+                            conn.execute(f"ALTER TABLE ai_usage_log ADD COLUMN {col} {ddl}")
+                        except sqlite3.OperationalError as exc:  # another process added it first
+                            if "duplicate column" not in str(exc).lower():
+                                raise
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_ai_usage_ts ON ai_usage_log(timestamp)")
+                conn.commit()
+            finally:
+                if not self._memory:
+                    conn.close()
 
-    def _init_db(self) -> None:
-        os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
-        with sqlite3.connect(self.db_path, timeout=30) as conn:
-            # CREATE IF NOT EXISTS + INSERT OR IGNORE on a real PRIMARY KEY is
-            # idempotent and safe for concurrent initialization.
-            conn.executescript(SCHEMA)
-            conn.execute("INSERT OR IGNORE INTO ai_usage_meta (key, value) VALUES (?, ?)",
-                         ("schema_version", "2"))
-            # Lightweight, non-destructive migration for earlier databases.
-            cols = {row[1] for row in conn.execute("PRAGMA table_info(ai_usage_log)")}
-            if "tokens_source" not in cols:
-                conn.execute("ALTER TABLE ai_usage_log ADD COLUMN tokens_source TEXT NOT NULL DEFAULT 'estimated'")
-            if "finish_reason" not in cols:
-                conn.execute("ALTER TABLE ai_usage_log ADD COLUMN finish_reason TEXT")
-            if "configured_model" not in cols:
-                conn.execute("ALTER TABLE ai_usage_log ADD COLUMN configured_model TEXT")
-            if "returned_model" not in cols:
-                conn.execute("ALTER TABLE ai_usage_log ADD COLUMN returned_model TEXT")
-            if "model_source" not in cols:
-                conn.execute("ALTER TABLE ai_usage_log ADD COLUMN model_source TEXT NOT NULL DEFAULT 'configured'")
-
-    # -------------------------------------------------------------------
-    # Public API
-    # -------------------------------------------------------------------
-
-    def record(
-        self,
-        *,
-        provider: str,
-        model: str,
-        task_type: str,
-        input_tokens: int,
-        output_tokens: int,
-        total_tokens: int,
-        duration_ms: int,
-        success: bool,
-        error_category: Optional[str] = None,
-        streaming: bool = False,
-        retry_count: int = 0,
-        session_id: Optional[str] = None,
-        notes: Optional[str] = None,
-        actual_cost_usd: float = 0.0,
-        tokens_source: str = "estimated",
-        finish_reason: Optional[str] = None,
-        configured_model: Optional[str] = None,
-        returned_model: Optional[str] = None,
-        model_source: Optional[str] = None,
-    ) -> str:
-        """Record one AI provider request. Returns the assigned ``request_id``."""
-        request_id = f"{int(time.time() * 1000)}-{id(self)}-{time.perf_counter_ns() % 100000}"
-        timestamp = datetime.utcnow().isoformat(timespec="seconds")
-        estimated_cost_usd = self._compute_cost(model, input_tokens, output_tokens)
-        session_id = session_id or _get_session_id()
-        cfg_model = configured_model or model
-        ret_model = returned_model or ""
-        source = model_source or ("provider" if ret_model else "configured")
-
-        with sqlite3.connect(self.db_path) as conn:
-            conn.execute(
-                """INSERT INTO ai_usage_log
-                   (request_id, timestamp, provider, model, task_type, input_tokens,
-                    output_tokens, total_tokens, estimated_cost_usd, actual_cost_usd,
-                    duration_ms, success, error_category, streaming, retry_count,
-                    session_id, tokens_source, finish_reason, configured_model,
-                    returned_model, model_source, notes)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (request_id, timestamp, provider, model, task_type, input_tokens, output_tokens,
-                 total_tokens, estimated_cost_usd, actual_cost_usd, duration_ms, 1 if success else 0,
-                 error_category, 1 if streaming else 0, retry_count, session_id,
-                 tokens_source if tokens_source in ("actual", "estimated") else "estimated",
-                 finish_reason, cfg_model, ret_model, source, notes),
-            )
-        return request_id
-
-    # -------------------------------------------------------------------
-    # Cost calculation
-    # -------------------------------------------------------------------
+    # ---- pricing --------------------------------------------------------------------------
+    @staticmethod
+    def _price_for(model: str) -> dict[str, float]:
+        m = (model or "").lower()
+        if m.endswith(":free"):
+            return {"input": 0.0, "output": 0.0}
+        if m in PRICING_REGISTRY:
+            return PRICING_REGISTRY[m]
+        bare = m.split("/")[-1]
+        best = None
+        for key in PRICING_REGISTRY:
+            if key != "default" and key in bare and (best is None or len(key) > len(best)):
+                best = key  # longest match wins: "gpt-4o-mini" beats "gpt-4o"
+        return PRICING_REGISTRY[best or "default"]
 
     def _compute_cost(self, model: str, input_tokens: int, output_tokens: int) -> float:
-        """Return the estimated cost in USD for the given model and token counts."""
-        pricing = PRICING_REGISTRY.get(model, PRICING_REGISTRY["default"])
-        input_cost = input_tokens * pricing.get("input_price", 0.0)
-        output_cost = output_tokens * pricing.get("output_price", 0.0)
-        return round(input_cost + output_cost, 6)
+        p = self._price_for(model)
+        return (_int(input_tokens) * p["input"] + _int(output_tokens) * p["output"]) / 1_000_000
 
-    # -------------------------------------------------------------------
-    # Query helpers for dashboard
-    # -------------------------------------------------------------------
+    # ---- write ----------------------------------------------------------------------------
+    def record(self, *, provider: str, model: str, task_type: str = TASK_OTHER, input_tokens: int = 0,
+               output_tokens: int = 0, total_tokens: Optional[int] = None, duration_ms: int = 0, success: bool = True,
+               error_category: str = "", streaming: bool = False, retry_count: int = 0, session_id: str = "",
+               notes: str = "", tokens_source: str = "estimated", finish_reason: Optional[str] = None,
+               actual_cost_usd: float = 0.0, configured_model: Optional[str] = None, returned_model: str = "",
+               model_source: Optional[str] = None, **_ignored: Any) -> str:
+        tin, tout = _int(input_tokens), _int(output_tokens)
+        total = _int(total_tokens) if total_tokens is not None else tin + tout
+        rid = uuid.uuid4().hex
+        model = _clean(model, 120) or "unknown"
+        cfg_model = _clean(configured_model, 120) or model
+        returned = _clean(returned_model, 120)
+        src = model_source or ("provider" if returned else "configured")
+        try:
+            actual = float(actual_cost_usd or 0.0)
+        except (TypeError, ValueError):
+            actual = 0.0
+        self._run(
+            "INSERT INTO ai_usage_log (request_id, timestamp, provider, model, task_type, input_tokens, output_tokens, "
+            "total_tokens, estimated_cost_usd, actual_cost_usd, duration_ms, success, error_category, streaming, "
+            "retry_count, session_id, notes, tokens_source, finish_reason, configured_model, returned_model, model_source) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (rid, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"), _clean(provider, 200), model,
+             _clean(task_type, 40) or TASK_OTHER, tin, tout, total, self._compute_cost(model, tin, tout), actual,
+             _int(duration_ms), 1 if success else 0, _clean(error_category, 60), 1 if streaming else 0, _int(retry_count),
+             _clean(session_id, 60), _clean(notes, 120), "actual" if tokens_source == "actual" else "estimated",
+             _clean(finish_reason, 40) or None, cfg_model, returned, src),
+            write=True)
+        return rid
 
-    def get_recent(
-        self,
-        limit: int = 100,
-        provider: Optional[str] = None,
-        model: Optional[str] = None,
-        task_type: Optional[str] = None,
-        status: Optional[str] = None,
-        tokens_source: Optional[str] = None,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
-        """Return a list of usage records, optionally filtered (schema row excluded)."""
-        sql = """
-            SELECT request_id, timestamp, provider, model, task_type,
-                   input_tokens, output_tokens, total_tokens,
-                   estimated_cost_usd, actual_cost_usd, duration_ms,
-                   success, error_category, streaming, retry_count, session_id,
-                   tokens_source, finish_reason, configured_model, returned_model,
-                   model_source, notes
-            FROM ai_usage_log
-            WHERE request_id != '__schema__'
-        """
-        params: List[Any] = []
+    # ---- read -----------------------------------------------------------------------------
+    @staticmethod
+    def _where(provider: Optional[str] = None, model: Optional[str] = None, task_type: Optional[str] = None,
+               status: Optional[str] = None, tokens_source: Optional[str] = None, start_date: Any = None,
+               end_date: Any = None) -> tuple[str, list[Any]]:
+        clauses, params = ["request_id != ?"], [_SCHEMA_MARKER]
         if provider:
-            sql += " AND provider = ?"; params.append(provider)
+            clauses.append("provider LIKE ?"); params.append(f"%{provider}%")
         if model:
-            sql += " AND model = ?"; params.append(model)
+            clauses.append("(model = ? OR configured_model = ? OR returned_model = ?)"); params += [model, model, model]
         if task_type:
-            sql += " AND task_type = ?"; params.append(task_type)
+            clauses.append("task_type = ?"); params.append(task_type)
         if status in ("success", "failed"):
-            sql += " AND success = ?"; params.append(1 if status == "success" else 0)
-        if tokens_source in ("actual", "estimated"):
-            sql += " AND tokens_source = ?"; params.append(tokens_source)
-        if start_date:
-            sql += " AND timestamp >= ?"; params.append(start_date)
-        if end_date:
-            sql += " AND timestamp <= ?"; params.append(end_date)
-        sql += " ORDER BY timestamp DESC, id DESC LIMIT ?"
-        params.append(limit)
-        with sqlite3.connect(self.db_path) as conn:
-            conn.row_factory = sqlite3.Row
-            return [dict(r) for r in conn.execute(sql, params).fetchall()]
+            clauses.append("success = ?"); params.append(1 if status == "success" else 0)
+        if tokens_source:
+            clauses.append("COALESCE(tokens_source,'estimated') = ?"); params.append(tokens_source)
+        s, e = _day(start_date), _day(end_date)
+        if s:
+            clauses.append("substr(timestamp,1,10) >= ?"); params.append(s)
+        if e:
+            clauses.append("substr(timestamp,1,10) <= ?"); params.append(e)
+        return " AND ".join(clauses), params
 
-    def get_summary(self) -> Dict[str, Any]:
-        """Return aggregated summary stats (schema row excluded)."""
-        with sqlite3.connect(self.db_path) as conn:
-            total = conn.execute(
-                "SELECT COUNT(*) FROM ai_usage_log WHERE request_id != '__schema__'").fetchone()[0]
-            total_input = conn.execute(
-                "SELECT COALESCE(SUM(input_tokens),0) FROM ai_usage_log WHERE request_id != '__schema__'").fetchone()[0]
-            total_output = conn.execute(
-                "SELECT COALESCE(SUM(output_tokens),0) FROM ai_usage_log WHERE request_id != '__schema__'").fetchone()[0]
-            total_tokens = conn.execute(
-                "SELECT COALESCE(SUM(total_tokens),0) FROM ai_usage_log WHERE request_id != '__schema__'").fetchone()[0]
-            total_estimated = conn.execute(
-                "SELECT COALESCE(SUM(estimated_cost_usd),0) FROM ai_usage_log WHERE request_id != '__schema__'").fetchone()[0]
-            actual_cost = conn.execute(
-                "SELECT COALESCE(SUM(actual_cost_usd),0) FROM ai_usage_log WHERE request_id != '__schema__'").fetchone()[0]
-            avg_duration = conn.execute(
-                "SELECT AVG(duration_ms) FROM ai_usage_log WHERE request_id != '__schema__' AND success = 1").fetchone()[0]
-            succeeded = conn.execute(
-                "SELECT COUNT(*) FROM ai_usage_log WHERE request_id != '__schema__' AND success = 1").fetchone()[0]
-            truncated = conn.execute(
-                "SELECT COUNT(*) FROM ai_usage_log WHERE request_id != '__schema__' AND finish_reason = 'length'").fetchone()[0]
-            actual_rows = conn.execute(
-                "SELECT COUNT(*) FROM ai_usage_log WHERE request_id != '__schema__' AND tokens_source = 'actual'").fetchone()[0]
-            return {
-                "total_requests": int(total),
-                "total_input_tokens": int(total_input),
-                "total_output_tokens": int(total_output),
-                "total_tokens": int(total_tokens),
-                "estimated_cost_usd": round(float(total_estimated), 6),
-                "actual_cost_usd": round(float(actual_cost), 6),
-                "average_response_time_ms": round(float(avg_duration), 2) if avg_duration else 0.0,
-                "success_rate_percent": round((succeeded / total * 100) if total else 0.0, 2),
-                "actual_token_records": int(actual_rows),
-                "truncated_responses": int(truncated),
-            }
+    def get_recent(self, limit: int = 200, **filters: Any) -> list[dict[str, Any]]:
+        where, params = self._where(**filters)
+        rows = self._run(f"SELECT * FROM ai_usage_log WHERE {where} ORDER BY id DESC LIMIT ?", (*params, max(1, int(limit))))
+        out = []
+        for r in rows:
+            d = dict(r)
+            for k in ("input_tokens", "output_tokens", "total_tokens", "duration_ms", "retry_count", "success"):
+                d[k] = _int(d.get(k))
+            d["estimated_cost_usd"] = float(d.get("estimated_cost_usd") or 0.0)
+            d["actual_cost_usd"] = float(d.get("actual_cost_usd") or 0.0)
+            d["tokens_source"] = d.get("tokens_source") or "estimated"
+            d["model_source"] = d.get("model_source") or "configured"
+            d["configured_model"] = d.get("configured_model") or d.get("model") or ""
+            d["returned_model"] = d.get("returned_model") or ""
+            out.append(d)
+        return out
 
-    def get_task_breakdown(self) -> Dict[str, Dict[str, Any]]:
-        """Return usage grouped by task type."""
-        with sqlite3.connect(self.db_path) as conn:
-            rows = conn.execute(
-                "SELECT task_type, COUNT(*), SUM(input_tokens), SUM(output_tokens), "
-                "SUM(total_tokens), SUM(estimated_cost_usd) FROM ai_usage_log "
-                "WHERE request_id != '__schema__' GROUP BY task_type").fetchall()
-            return {
-                r[0]: {"count": r[1], "total_input_tokens": int(r[2] or 0),
-                       "total_output_tokens": int(r[3] or 0), "total_tokens": int(r[4] or 0),
-                       "estimated_cost_usd": round(float(r[5] or 0), 6)}
-                for r in rows
-            }
+    def get_summary(self, **filters: Any) -> dict[str, Any]:
+        where, params = self._where(**filters)
+        r = self._run(
+            "SELECT COUNT(*) n, COALESCE(SUM(input_tokens),0) i, COALESCE(SUM(output_tokens),0) o, "
+            "COALESCE(SUM(total_tokens),0) t, "
+            "COALESCE(SUM(CASE WHEN actual_cost_usd > 0 THEN actual_cost_usd ELSE estimated_cost_usd END),0) c, "
+            "COALESCE(AVG(duration_ms),0) d, COALESCE(SUM(success),0) s, "
+            "COALESCE(SUM(CASE WHEN COALESCE(tokens_source,'estimated')='actual' THEN 1 ELSE 0 END),0) a, "
+            f"COALESCE(SUM(CASE WHEN finish_reason='length' THEN 1 ELSE 0 END),0) tr FROM ai_usage_log WHERE {where}",
+            tuple(params))[0]
+        n = int(r["n"])
+        return {
+            "total_requests": n, "total_input_tokens": int(r["i"]), "total_output_tokens": int(r["o"]),
+            "total_tokens": int(r["t"]), "estimated_cost_usd": float(r["c"]),
+            "average_response_time_ms": int(round(r["d"])), "successful_requests": int(r["s"]),
+            "failed_requests": n - int(r["s"]), "success_rate_percent": round(100.0 * int(r["s"]) / n, 1) if n else 0.0,
+            "actual_token_records": int(r["a"]), "estimated_token_records": n - int(r["a"]),
+            "truncated_responses": int(r["tr"]),
+        }
+
+    def get_task_breakdown(self, **filters: Any) -> dict[str, dict[str, Any]]:
+        where, params = self._where(**filters)
+        rows = self._run(f"SELECT task_type, COUNT(*) n, COALESCE(SUM(total_tokens),0) t FROM ai_usage_log WHERE {where} "
+                         "GROUP BY task_type", tuple(params))
+        return {r["task_type"] or TASK_OTHER: {"requests": int(r["n"]), "total_tokens": int(r["t"])} for r in rows}
+
+    def get_model_breakdown(self, **filters: Any) -> dict[str, dict[str, Any]]:
+        where, params = self._where(**filters)
+        rows = self._run(f"SELECT model, COUNT(*) n, COALESCE(SUM(total_tokens),0) t FROM ai_usage_log WHERE {where} "
+                         "GROUP BY model", tuple(params))
+        return {r["model"] or "unknown": {"requests": int(r["n"]), "total_tokens": int(r["t"])} for r in rows}
+
+    def clear(self) -> None:
+        self._run("DELETE FROM ai_usage_log", write=True)
 
 
-# ---------------------------------------------------------------------------
-# Module-level convenience instance
-# ---------------------------------------------------------------------------
-
+# ---- module-level singleton ---------------------------------------------------------------
 _tracker: Optional[UsageTracker] = None
 
 
+def _default_db_path() -> str:
+    override = os.environ.get("ADAP_USAGE_DB", "").strip()
+    if override:
+        return override
+    root = Path(os.environ.get("ADAP_ROOT", Path(__file__).resolve().parent))
+    return str(root / "storage" / "ai_usage.db")
+
+
 def get_tracker() -> UsageTracker:
-    """Return the global ``UsageTracker`` instance, creating it if needed."""
     global _tracker
     if _tracker is None:
-        _tracker = UsageTracker()
+        with _INIT_LOCK:
+            if _tracker is None:
+                _tracker = UsageTracker(_default_db_path())
     return _tracker
 
 
-def record_ai_call(
-    *,
-    provider: str,
-    model: str,
-    task_type: str,
-    success: bool,
-    duration_ms: int,
-    input_tokens: Optional[int] = None,
-    output_tokens: Optional[int] = None,
-    streaming: bool = False,
-    retry_count: int = 0,
-    error_category: Optional[str] = None,
-    notes: Optional[str] = None,
-    tokens_source: str = "estimated",
-    finish_reason: Optional[str] = None,
-    actual_cost_usd: float = 0.0,
-    configured_model: Optional[str] = None,
-    returned_model: Optional[str] = None,
-    model_source: Optional[str] = None,
-) -> str:
-    """Record one AI provider call. No-op when tracking is disabled in Settings."""
+def record_ai_call(**kwargs: Any) -> Optional[str]:
+    """Record one provider request. Never raises: usage tracking must not break an analysis."""
     if not _tracking_enabled():
-        return ""
+        return None
     try:
-        tracker = get_tracker()
-        return tracker.record(
-            provider=provider, model=model, task_type=task_type,
-            input_tokens=int(input_tokens or 0), output_tokens=int(output_tokens or 0),
-            total_tokens=int(input_tokens or 0) + int(output_tokens or 0),
-            duration_ms=int(duration_ms), success=success, error_category=error_category,
-            streaming=streaming, retry_count=retry_count, session_id=None,
-            notes=notes, tokens_source=tokens_source, finish_reason=finish_reason,
-            actual_cost_usd=actual_cost_usd, configured_model=configured_model,
-            returned_model=returned_model, model_source=model_source,
-        )
-    except Exception:
-        # Usage tracking must never break an AI operation.
-        return ""
+        return get_tracker().record(**kwargs)
+    except Exception:  # noqa: BLE001
+        return None
