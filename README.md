@@ -111,3 +111,9 @@ All run against the final file on Windows / Python 3.11.9 (venv) plus external r
 
 500k-row CSV (33 MB) on this machine: ingest 0.4 s, profile 0.9 s, dashboard (7 charts) 1.6 s, DuckDB group-by 0.02 s, HTML 1.3 s, PDF 2.0 s, Excel ~20 s, peak memory ~2 GB.
 Bugs found by this testing and fixed are listed in the build report.
+
+## Copyright & License
+
+Copyright © 2026 Sumit Jadhav. All rights reserved.
+
+This project is publicly viewable but is not licensed for unrestricted reuse. See [LICENSE](LICENSE) and [COPYRIGHT.md](COPYRIGHT.md) for details.
